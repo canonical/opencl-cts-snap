@@ -61,12 +61,12 @@ jobs:
           release: ${{ matrix.release }}
 
   spread:
-    name: Test ${{ matrix.base }} on rpi5b (spread)
+    name: Test ${{ matrix.system }} (spread)
     needs: build
     # Only run on push to specific branches, not on PRs
-    if: github.event_name == 'push' && (github.ref_name == 'main' || github.ref_name == 'develop' || github.ref_name == 'rpi5b-testflinger')
+    if: github.event_name == 'push' && (github.ref_name == 'main' || github.ref_name == 'develop' || contains(github.ref_name, 'testflinger'))
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 300
     permissions:
       contents: read
       actions: read
@@ -74,8 +74,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # system: an entry in spread.yaml (testflinger backend) that runs the
-          # given snap base on the rpi5b Raspberry Pi 5 queue.
+          # system: an entry in spread.yaml (testflinger backend). The RPi5
+          # entries below run the matching snap base on the target queue.
           - base: core24
             system: rpi5-core24
           - base: core26
@@ -110,7 +110,7 @@ jobs:
           chmod +x /usr/local/bin/spread-plus
           spread-plus --version
 
-      - name: Run OpenCL CTS tests on the Raspberry Pi 5
+      - name: Run OpenCL CTS tests on the target board
         env:
           TESTFLINGER_CLIENT_ID: ${{ secrets.TESTFLINGER_CLIENT_ID }}
           TESTFLINGER_SECRET_KEY: ${{ secrets.TESTFLINGER_SECRET_KEY }}

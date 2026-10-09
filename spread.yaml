@@ -24,11 +24,15 @@ exclude:
 backends:
   testflinger:
     # How long to wait for the device to be allocated before giving up.
-    wait-timeout: 30m
+    # Generous enough to cover a busy queue.
+    wait-timeout: 45m
     # Longest a spread-tagged job may run; used by Testflinger to cancel
     # jobs that outlive the timeout (also sent as cleanup signal).
-    halt-timeout: 2h
+    halt-timeout: 3h
     systems:
+      # ------------------------------------------------------------------
+      # Raspberry Pi 5 (arm64, pre-installed SD image)
+      # ------------------------------------------------------------------
       - rpi5-core24:
           queue: rpi5b
           # Pre-installed server image for the Raspberry Pi 5 on Ubuntu 24.04.
@@ -59,10 +63,13 @@ backends:
             GPU_PROVIDER: mesa-2604
 
 suites:
-  tests/rpi/:
-    summary: OpenCL CTS on Raspberry Pi 5 (rpi5b queue)
+  tests/board/:
+    summary: OpenCL CTS on ARM boards (Raspberry Pi 5)
     environment:
-      # On the Pi the GPU is exposed through Mesa Rusticl, which is not
+      # On these boards the GPU is exposed through Mesa Rusticl, which is not
       # CTS-conformant and can hang, so only a representative smoke subset
-      # of the test suite is executed.
+      # of the test suite is executed. Override per system if needed.
       SMOKE_PREFIXES: api basic buffer bufimage vector
+      # Default host driver stack; override per system for a different GPU.
+      # V3D (Raspberry Pi) comes from Mesa.
+      HOST_OCL_PACKAGES: ocl-icd-libopencl1 mesa-opencl-icd
