@@ -1,0 +1,73 @@
+name: 'Spread ARM validation'
+description: >-
+  Downloads the arm64 snap artifact built by the `build` job and runs the
+  OpenCL CTS validation suite for a single system from spread.yaml through
+  Testflinger (spread-plus). Requires the Testflinger/SSH credentials to be
+  provided in the caller job's `env`.
+
+inputs:
+  system:
+    description: 'System name from spread.yaml (testflinger backend), e.g. rpi5-core24'
+    required: true
+  base:
+    description: 'Snap base used to pick the build artifact (core24 or core26)'
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Download snap artifact
+      uses: actions/download-artifact@v7
+      with:
+        name: opencl-cts-snap-${{ inputs.base }}-arm64
+        path: .
+
+    - name: Rename snap to a stable path
+      shell: bash
+      run: |
+        set -euo pipefail
+        snap_file="$(find . -maxdepth 2 -type f -name 'opencl-cts_*.snap' | head -n 1)"
+        if [ -z "$snap_file" ]; then
+          echo "No .snap artifact found"
+          exit 1
+        fi
+        mv "$snap_file" opencl-cts.snap
+
+    - name: Install spread-plus
+      shell: bash
+      run: |
+        set -euo pipefail
+        # Pinned release; the tarball contains a single `spread-plus` binary.
+        curl -fsSL -o /tmp/spread-plus.tar.gz \
+          https://github.com/canonical/spread-plus/releases/download/2026.09.22/spread-plus-amd64.tar.gz
+        tar -xzf /tmp/spread-plus.tar.gz -C /usr/local/bin spread-plus
+        chmod +x /usr/local/bin/spread-plus
+        spread-plus --version
+
+    - name: Run OpenCL CTS validation on the target board
+      shell: bash
+      run: |
+        set -euo pipefail
+        : "${TESTFLINGER_CLIENT_ID:?TESTFLINGER_CLIENT_ID secret is required}"
+        : "${TESTFLINGER_SECRET_KEY:?TESTFLINGER_SECRET_KEY secret is required}"
+        : "${SPREAD_RESERVE_KEY:?SPREAD_RESERVE_KEY variable is required (gh:<github-user>)}"
+        : "${SPREAD_SSH_KEY:?SPREAD_SSH_KEY secret is required}"
+        # spread-plus does not expand `$(HOST: ...)` in the `reserve-key`
+        # field, so inject the imported-keys account from the variable.
+        sed -i "s|^\( *reserve-key: \).*|\1${SPREAD_RESERVE_KEY}|" spread.yaml
+        # `pipefail` ensures a non-zero spread status is propagated.
+        spread-plus testflinger:${{ inputs.system }}:tests/ | tee spread.log
+
+    - name: Clean up leftover spread jobs
+      if: always()
+      shell: bash
+      run: |
+        set -euo pipefail
+        # spread releases the Testflinger job when the task finishes, so no
+        # reuse files are normally produced. If an interrupted run left reuse
+        # state behind, discard it; any lingering allocation is also cancelled
+        # by the halt-timeout set in spread.yaml.
+        shopt -s nullglob
+        for r in .spread-reuse.*.yaml; do
+          spread-plus -discard -reuse-pid="$(echo "$r" | grep -o -E '[0-9]+')"
+        done

@@ -1,6 +1,7 @@
 # CI on real hardware: Testflinger + spread
 
-The `spread` job in `.github/workflows/snap-ci.yml` runs the OpenCL CTS smoke
+The validation jobs (`test-rpi5-core24` and `test-rpi5-core26`)
+in `.github/workflows/snap-ci.yml` run the OpenCL CTS smoke
 suite on arm64 hardware provided by
 [Testflinger](https://canonical-testflinger.readthedocs-hosted.com/) at
 `testflinger.canonical.com`: a **Raspberry Pi 5**. Tests are driven by
@@ -13,7 +14,7 @@ native Testflinger backend.
 ```
 build job ──► arm64 snap artifact
                     │
-spread job ────► download artifact, rename to opencl-cts.snap
+validation job ─► download artifact, rename to opencl-cts.snap
                     │
             spread-plus testflinger:<system>:tests/
                     │  1. submits a reservation job to the queue
@@ -24,9 +25,30 @@ spread job ────► download artifact, rename to opencl-cts.snap
                     └──  installs the host Mesa ICD, sideloads the snap with
                          `snap install --dangerous`, connects the GPU content
                          interface and runs a smoke subset of the CTS tests.
+                    │
+publish-arm64-* ─► publish the arm64 snap to the Snap Store, but only if the
+                    validation of the matching base passed on the Pi
 ```
 
-Each matrix entry targets a queue with a matching Ubuntu image, so both snap
+### Publish gating
+
+The arm64 snaps are only published to the Snap Store once their validation on
+real ARM hardware succeeded:
+
+- `publish-arm64-core24` runs after `test-rpi5-core24` and releases the core24
+  arm64 snap to `edge`.
+- `publish-arm64-core26` runs after `test-rpi5-core26` and releases the core26
+  arm64 snap to `core26/edge`.
+
+Each base is gated on its own validation job, so a failure on one base only
+holds back that base's arm64 release. The amd64 snaps are not gated on
+hardware and are published straight from the `build` job. Like the build job,
+publishing only happens on pushes to the default branch (never on PRs).
+
+The validation jobs share their steps through the local composite action in
+`.github/actions/spread-arm-test/`.
+
+Each validation job targets a queue with a matching Ubuntu image, so both snap
 bases are validated on the Pi (`rpi5-core24`, `rpi5-core26`).
 
 ### Raspberry Pi 5
@@ -96,11 +118,11 @@ repository (or with `gh secret set` / `gh variable set`):
 
 | Name | Type | Required for | Description |
 |------|------|--------------|-------------|
-| `TESTFLINGER_CLIENT_ID` | secret | `spread` job | OAuth2 client ID that can submit jobs to the `rpi5b` queue. |
-| `TESTFLINGER_SECRET_KEY` | secret | `spread` job | OAuth2 client secret paired with `TESTFLINGER_CLIENT_ID`. |
-| `SPREAD_SSH_KEY` | secret | `spread` job | Private SSH key used by spread to connect to the board. Its public half must be on the GitHub account named by `SPREAD_RESERVE_KEY`. Store it **as a single-line value** (e.g. the base64/one-line form of the PEM) and make sure the environment variable is exported unaltered by GitHub Actions. |
-| `SPREAD_RESERVE_KEY` | variable | `spread` job | The reserve key account, e.g. `gh:your-github-username`. Public identifier (only used to look up the account's public keys), so it is stored as a variable and injected into `spread.yaml` at run time. |
-| `SNAPCRAFT_STORE_CREDENTIALS` | secret | `build` job | Snap Store credentials used to publish the built snap to the store on pushes to the default branch. Not used by the `spread` job. |
+| `TESTFLINGER_CLIENT_ID` | secret | validation jobs | OAuth2 client ID that can submit jobs to the `rpi5b` queue. |
+| `TESTFLINGER_SECRET_KEY` | secret | validation jobs | OAuth2 client secret paired with `TESTFLINGER_CLIENT_ID`. |
+| `SPREAD_SSH_KEY` | secret | validation jobs | Private SSH key used by spread to connect to the board. Its public half must be on the GitHub account named by `SPREAD_RESERVE_KEY`. Store it **as a single-line value** (e.g. the base64/one-line form of the PEM) and make sure the environment variable is exported unaltered by GitHub Actions. |
+| `SPREAD_RESERVE_KEY` | variable | validation jobs | The reserve key account, e.g. `gh:your-github-username`. Public identifier (only used to look up the account's public keys), so it is stored as a variable and injected into `spread.yaml` at run time. |
+| `SNAPCRAFT_STORE_CREDENTIALS` | secret | `build` and `publish-arm64-*` jobs | Snap Store credentials used to publish the built snaps to the store on pushes to the default branch (amd64 from the `build` job, arm64 from the gated `publish-arm64-*` jobs). Not used by the validation jobs. |
 
 > Note on `SPREAD_SSH_KEY`: spread expands `ssh-rsa-key` with a `$(HOST: ...)`
 > command, so the private key is read from the environment on the runner. If
@@ -119,9 +141,11 @@ gh variable set SPREAD_RESERVE_KEY --body "gh:your-github-username"
 
 ## Running the tests
 
-- **In CI:** the `spread` job runs on every push to `main`, `develop`, and any
-  branch whose name contains `testflinger`, for both snap bases on the Pi
-  (`core24`, `core26`).
+- **In CI:** the validation jobs run on every push to `main`, `develop`, and
+  any branch whose name contains `testflinger`, for both snap bases on the Pi
+  (`core24`, `core26`). On push to
+  the default branch, the arm64 snaps are published to the Snap Store only
+  after their Raspberry Pi 5 validation passed (see *Publish gating* above).
 - **Locally:** install spread-plus, export the credentials above (no store
   publish needed), place an `opencl-cts.snap` at the repo root, and run:
 

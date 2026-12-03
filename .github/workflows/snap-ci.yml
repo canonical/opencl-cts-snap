@@ -51,8 +51,14 @@ jobs:
           name: opencl-cts-snap-${{ matrix.base }}-${{ matrix.arch }}
           path: ${{ steps.build.outputs.snap }}
 
-      - name: Publish to Snap Store
-        if: github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch
+      # amd64 snaps are not gated on hardware validation and are published
+      # straight from the build. arm64 publishing is gated on the Testflinger
+      # validation jobs below (see the publish-arm64-* jobs).
+      - name: Publish amd64 snap to Snap Store
+        if: >-
+          matrix.arch == 'amd64' &&
+          github.event_name != 'pull_request' &&
+          github.ref_name == github.event.repository.default_branch
         uses: snapcore/action-publish@v1
         env:
           SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
@@ -60,37 +66,91 @@ jobs:
           snap: ${{ steps.build.outputs.snap }}
           release: ${{ matrix.release }}
 
-  spread:
-    name: Test ${{ matrix.system }} (spread)
+  # ---------------------------------------------------------------------------
+  # arm64 validation on real hardware (Testflinger via spread-plus)
+  #
+  # Each job downloads the arm64 snap built above and runs the OpenCL CTS
+  # smoke suite on the matching board. The arm64 snaps are only published to
+  # the Snap Store if the validation of the corresponding base succeeded on
+  # the Raspberry Pi 5 (see the publish-arm64-* jobs).
+  #
+  # Only run on push to specific branches, not on PRs: the jobs consume
+  # shared Testflinger hardware and need repository secrets that fork PRs
+  # do not get.
+  # ---------------------------------------------------------------------------
+
+  test-rpi5-core24:
+    name: Validate core24 arm64 snap on Raspberry Pi 5 (spread)
     needs: build
-    # Only run on push to specific branches, not on PRs
     if: github.event_name == 'push' && (github.ref_name == 'main' || github.ref_name == 'develop' || contains(github.ref_name, 'testflinger'))
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     permissions:
       contents: read
       actions: read
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # system: an entry in spread.yaml (testflinger backend). The RPi5
-          # entries below run the matching snap base on the target queue.
-          - base: core24
-            system: rpi5-core24
-          - base: core26
-            system: rpi5-core26
+    env:
+      TESTFLINGER_CLIENT_ID: ${{ secrets.TESTFLINGER_CLIENT_ID }}
+      TESTFLINGER_SECRET_KEY: ${{ secrets.TESTFLINGER_SECRET_KEY }}
+      SPREAD_RESERVE_KEY: ${{ vars.SPREAD_RESERVE_KEY }}
+      SPREAD_SSH_KEY: ${{ secrets.SPREAD_SSH_KEY }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Validate snap on Raspberry Pi 5 (core24)
+        uses: ./.github/actions/spread-arm-test
+        with:
+          system: rpi5-core24
+          base: core24
+
+  test-rpi5-core26:
+    name: Validate core26 arm64 snap on Raspberry Pi 5 (spread)
+    needs: build
+    if: github.event_name == 'push' && (github.ref_name == 'main' || github.ref_name == 'develop' || contains(github.ref_name, 'testflinger'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    permissions:
+      contents: read
+      actions: read
+    env:
+      TESTFLINGER_CLIENT_ID: ${{ secrets.TESTFLINGER_CLIENT_ID }}
+      TESTFLINGER_SECRET_KEY: ${{ secrets.TESTFLINGER_SECRET_KEY }}
+      SPREAD_RESERVE_KEY: ${{ vars.SPREAD_RESERVE_KEY }}
+      SPREAD_SSH_KEY: ${{ secrets.SPREAD_SSH_KEY }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Validate snap on Raspberry Pi 5 (core26)
+        uses: ./.github/actions/spread-arm-test
+        with:
+          system: rpi5-core26
+          base: core26
+
+  # ---------------------------------------------------------------------------
+  # arm64 publishing, gated on the arm validation above
+  #
+  # Each base is gated on its own Raspberry Pi 5 validation job, so a failure
+  # of one base only holds back that base's arm64 release.
+  # ---------------------------------------------------------------------------
+
+  publish-arm64-core24:
+    name: Publish core24 arm64 snap (gated on RPi5 validation)
+    needs: [build, test-rpi5-core24]
+    if: github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    steps:
       - name: Download snap artifact
         uses: actions/download-artifact@v7
         with:
-          name: opencl-cts-snap-${{ matrix.base }}-arm64
+          name: opencl-cts-snap-core24-arm64
           path: .
 
-      - name: Rename snap to a stable path
+      - name: Resolve snap path
+        id: snap
         run: |
           set -euo pipefail
           snap_file="$(find . -maxdepth 2 -type f -name 'opencl-cts_*.snap' | head -n 1)"
@@ -98,45 +158,46 @@ jobs:
             echo "No .snap artifact found"
             exit 1
           fi
-          mv "$snap_file" opencl-cts.snap
+          echo "snap=$snap_file" >> "$GITHUB_OUTPUT"
 
-      - name: Install spread-plus
-        run: |
-          set -euo pipefail
-          # Pinned release; the tarball contains a single `spread-plus` binary.
-          curl -fsSL -o /tmp/spread-plus.tar.gz \
-            https://github.com/canonical/spread-plus/releases/download/2026.09.22/spread-plus-amd64.tar.gz
-          tar -xzf /tmp/spread-plus.tar.gz -C /usr/local/bin spread-plus
-          chmod +x /usr/local/bin/spread-plus
-          spread-plus --version
-
-      - name: Run OpenCL CTS tests on the target board
+      - name: Publish to Snap Store
+        uses: snapcore/action-publish@v1
         env:
-          TESTFLINGER_CLIENT_ID: ${{ secrets.TESTFLINGER_CLIENT_ID }}
-          TESTFLINGER_SECRET_KEY: ${{ secrets.TESTFLINGER_SECRET_KEY }}
-          SPREAD_RESERVE_KEY: ${{ vars.SPREAD_RESERVE_KEY }}
-          SPREAD_SSH_KEY: ${{ secrets.SPREAD_SSH_KEY }}
-        run: |
-          set -euo pipefail
-          : "${TESTFLINGER_CLIENT_ID:?TESTFLINGER_CLIENT_ID secret is required}"
-          : "${TESTFLINGER_SECRET_KEY:?TESTFLINGER_SECRET_KEY secret is required}"
-          : "${SPREAD_RESERVE_KEY:?SPREAD_RESERVE_KEY variable is required (gh:<github-user>)}"
-          : "${SPREAD_SSH_KEY:?SPREAD_SSH_KEY secret is required}"
-          # spread-plus does not expand `$(HOST: ...)` in the `reserve-key`
-          # field, so inject the imported-keys account from the variable.
-          sed -i "s|^\( *reserve-key: \).*|\1${SPREAD_RESERVE_KEY}|" spread.yaml
-          # `pipefail` ensures a non-zero spread status is propagated.
-          spread-plus testflinger:${{ matrix.system }}:tests/ | tee spread.log
+          SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
+        with:
+          snap: ${{ steps.snap.outputs.snap }}
+          release: edge
 
-      - name: Clean up leftover spread jobs
-        if: always()
+  publish-arm64-core26:
+    name: Publish core26 arm64 snap (gated on RPi5 validation)
+    needs: [build, test-rpi5-core26]
+    if: github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Download snap artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: opencl-cts-snap-core26-arm64
+          path: .
+
+      - name: Resolve snap path
+        id: snap
         run: |
           set -euo pipefail
-          # spread releases the Testflinger job when the task finishes, so no
-          # reuse files are normally produced. If an interrupted run left reuse
-          # state behind, discard it; any lingering allocation is also cancelled
-          # by the halt-timeout set in spread.yaml.
-          shopt -s nullglob
-          for r in .spread-reuse.*.yaml; do
-            spread-plus -discard -reuse-pid="$(echo "$r" | grep -o -E '[0-9]+')"
-          done
+          snap_file="$(find . -maxdepth 2 -type f -name 'opencl-cts_*.snap' | head -n 1)"
+          if [ -z "$snap_file" ]; then
+            echo "No .snap artifact found"
+            exit 1
+          fi
+          echo "snap=$snap_file" >> "$GITHUB_OUTPUT"
+
+      - name: Publish to Snap Store
+        uses: snapcore/action-publish@v1
+        env:
+          SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
+        with:
+          snap: ${{ steps.snap.outputs.snap }}
+          release: core26/edge

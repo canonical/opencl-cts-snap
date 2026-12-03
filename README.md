@@ -68,7 +68,9 @@ opencl-cts.test basic/test_basic
 ## CI on real hardware
 
 On pushes to `main`/`develop` (and dedicated `*testflinger` branches), GitHub
-Actions builds the arm64 snap and runs the OpenCL CTS smoke suite on real ARM
-hardware through Testflinger and spread: a Raspberry Pi 5. See
-[`docs/CI.md`](docs/CI.md) for the setup, the repository secrets
-and variables it requires, and how to run it locally.
+Actions builds the arm64 snap and validates it on real ARM hardware through
+Testflinger and spread: a Raspberry Pi 5. The arm64 snaps are only published to
+the Snap Store if their validation on the Pi passed (each snap base is gated on
+its own validation job); amd64 snaps are published from the build without
+hardware gating. See [`docs/CI.md`](docs/CI.md) for the setup, the repository
+secrets and variables it requires, and how to run it locally.
