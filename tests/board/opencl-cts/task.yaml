@@ -64,7 +64,14 @@ execute: |
     # Execute the snap's test wrapper directly (bypassing snapd confinement) so
     # it can LD_PRELOAD the host OpenCL ICD loader. A timeout guards against
     # tests that hang on Mesa Rusticl.
-    wrapper=$(find /snap/opencl-cts/current -maxdepth 2 -type f -name test | head -n 1)
+    # NOTE: /snap/opencl-cts/current is a symlink and find(1) does not follow
+    # it, so resolve the real snap directory first.
+    snap_dir="$(readlink -f /snap/opencl-cts/current)"
+    wrapper="$snap_dir/bin/test"
+    if [ ! -f "$wrapper" ]; then
+        echo "Error: test wrapper not found at $wrapper"
+        exit 1
+    fi
 
     echo ""
     echo "=== Running smoke subset on ${SPREAD_SYSTEM:-board} ($SNAP_BASE) ==="
