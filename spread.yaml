@@ -1,24 +1,15 @@
-# Spread configuration for running OpenCL CTS tests on ARM platforms.
+# Spread configuration for running OpenCL CTS tests on simulated ARM
+# platforms.
 #
-# Two backends are available:
+# The `garden` backend is an `adhoc` spread backend: QEMU-emulated aarch64
+# Ubuntu guests are provisioned on the runner by the image-garden snap (see
+# spread/scripts/) and driven over SSH, as if they were real devices. The
+# same task suite that would run on hardware runs here, without needing any
+# credentials or physical devices, so it also runs on PRs.
 #
-# 1. `garden` (default for CI): simulated ARM platforms. QEMU-emulated
-#    aarch64 Ubuntu guests are provisioned on the runner by the image-garden
-#    snap and driven by spread's `adhoc` backend (see spread/scripts/). The
-#    same task suite runs here as on hardware, without needing any
-#    credentials or physical devices, so it also runs on PRs.
-#
-# 2. `testflinger`: real ARM hardware (a Raspberry Pi 5) via the Testflinger
-#    service. Submitting a job allocates/reserves the device, spread then
-#    connects over SSH and runs the tasks below. SSH authentication uses
-#    Testflinger's reserve mechanism: the `reserve-key` names a GitHub (gh:)
-#    or Launchpad (lp:) account whose public keys are imported into the
-#    device, and `ssh-rsa-key` provides the matching private key. The private
-#    key is read from the runner's environment (SPREAD_SSH_KEY) and CI
-#    substitutes the reserve-key account from SPREAD_RESERVE_KEY, so no
-#    credentials live in this file. This backend is optional: run it locally
-#    (spread-plus testflinger:rpi5-core24:tests/) when you have the
-#    credentials and want validation on real hardware.
+# Note: image-garden bundles upstream spread, which does not understand
+# spread-plus-specific backend types (e.g. `testflinger`). Only use backend
+# types known to upstream spread in this file.
 project: opencl-cts-snap
 
 path: /tmp/opencl-cts-snap
@@ -69,54 +60,14 @@ backends:
             GPU_PROVIDER: mesa-2604
             SMOKE_PREFIXES: api basic buffer
 
-  testflinger:
-    # How long to wait for the device to be allocated before giving up.
-    # Generous enough to cover a busy queue.
-    wait-timeout: 45m
-    # Longest a spread-tagged job may run; used by Testflinger to cancel
-    # jobs that outlive the timeout (also sent as cleanup signal).
-    halt-timeout: 3h
-    systems:
-      # ------------------------------------------------------------------
-      # Raspberry Pi 5 (arm64, pre-installed SD image)
-      # ------------------------------------------------------------------
-      - rpi5-core24:
-          queue: rpi5b
-          # Pre-installed server image for the Raspberry Pi 5 on Ubuntu 24.04.
-          image: "https://cdimage.ubuntu.com/ubuntu/releases/24.04.4/release/ubuntu-24.04.4-preinstalled-server-arm64+raspi.img.xz"
-          username: ubuntu
-          # Account whose public SSH keys are imported into the device
-          # (gh:<github-user> or lp:<launchpad-user>). spread-plus does not
-          # expand `$(HOST: ...)` for this field, so CI substitutes the value
-          # at run time when this backend is driven from a workflow.
-          reserve-key: gh:replace-with-your-github-user
-          ssh-rsa-key: '$(HOST: echo "$SPREAD_SSH_KEY")'
-          workers: 1
-          environment:
-            SNAP_BASE: core24
-            GPU_INTERFACE: gpu-2404
-            GPU_PROVIDER: mesa-2404
-      - rpi5-core26:
-          queue: rpi5b
-          # Pre-installed server image for the Raspberry Pi 5 on Ubuntu 26.04.
-          image: "https://cdimage.ubuntu.com/ubuntu/releases/26.04/release/ubuntu-26.04-preinstalled-server-arm64+raspi.img.xz"
-          username: ubuntu
-          reserve-key: gh:replace-with-your-github-user
-          ssh-rsa-key: '$(HOST: echo "$SPREAD_SSH_KEY")'
-          workers: 1
-          environment:
-            SNAP_BASE: core26
-            GPU_INTERFACE: gpu-2604
-            GPU_PROVIDER: mesa-2604
-
 suites:
   tests/board/:
-    summary: OpenCL CTS on ARM (simulated QEMU guests, Raspberry Pi 5)
+    summary: OpenCL CTS on simulated ARM (QEMU aarch64 guests)
     environment:
-      # On these systems OpenCL runs through Mesa Rusticl, which is not
-      # CTS-conformant and can hang, so only a representative smoke subset
-      # of the test suite is executed. Override per system if needed.
+      # Inside the VMs OpenCL runs through Mesa Rusticl on llvmpipe (pure
+      # software), which is not CTS-conformant and can hang, so only a
+      # representative smoke subset of the test suite is executed. Override
+      # per system if needed.
       SMOKE_PREFIXES: api basic buffer bufimage vector
       # Default host driver stack; override per system for a different GPU.
-      # V3D (Raspberry Pi) comes from Mesa.
       HOST_OCL_PACKAGES: ocl-icd-libopencl1 mesa-opencl-icd

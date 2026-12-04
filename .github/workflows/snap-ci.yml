@@ -97,7 +97,6 @@ jobs:
       - name: Validate snap on simulated ARM (core24)
         uses: ./.github/actions/spread-arm-test
         with:
-          backend: garden
           system: ubuntu-cloud-24.04.arm64
           base: core24
 
@@ -116,7 +115,6 @@ jobs:
       - name: Validate snap on simulated ARM (core26)
         uses: ./.github/actions/spread-arm-test
         with:
-          backend: garden
           system: ubuntu-cloud-26.04.arm64
           base: core26
 

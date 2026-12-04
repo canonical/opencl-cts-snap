@@ -1,4 +1,4 @@
-# CI: simulated ARM platforms (QEMU) and optional real hardware
+# CI: simulated ARM platforms (QEMU)
 
 The validation jobs (`test-sim-arm64-core24`, `test-sim-arm64-core26`) in
 `.github/workflows/snap-ci.yml` run the OpenCL CTS smoke suite on **simulated
@@ -8,11 +8,14 @@ driven by [`spread`](https://github.com/canonical/spread) through its `adhoc`
 backend. Because they need no credentials and no physical devices, they run on
 every PR and push.
 
-Optionally, the same suite can also run on **real ARM hardware** (a Raspberry
-Pi 5) via [Testflinger](https://canonical-testflinger.readthedocs-hosted.com/)
-and [spread-plus](https://github.com/canonical/spread-plus), the spread fork
-that ships a native Testflinger backend. See the *Real hardware (optional)*
-section below.
+Note: upstream spread (bundled by image-garden) does not understand
+spread-plus-specific backend types such as `testflinger`, so `spread.yaml`
+only contains backends it can parse. If you later want validation on real ARM
+hardware (e.g. a Raspberry Pi 5 via
+[Testflinger](https://canonical-testflinger.readthedocs-hosted.com/) and
+[spread-plus](https://github.com/canonical/spread-plus)), re-add a
+`testflinger` backend to `spread.yaml` and drive the validation jobs through
+spread-plus instead of `image-garden.spread`.
 
 ## How it works
 
@@ -89,64 +92,13 @@ published straight from the `build` job. Like the build job, publishing only
 happens on pushes to the default branch (never on PRs).
 
 The validation jobs share their steps through the local composite action in
-`.github/actions/spread-arm-test/`, which also knows how to drive the
-`testflinger` backend for real-hardware runs.
-
-## Real hardware (optional)
-
-The `testflinger` backend in `spread.yaml` targets a **Raspberry Pi 5** queue
-(`rpi5b`) at `testflinger.canonical.com`. It is not used by the default CI
-jobs; run it locally or re-enable a CI job with `backend: testflinger` if you
-have the credentials.
-
-The `rpi5-*` systems use a pre-installed Ubuntu SD image (`image:` shorthand)
-and boot straight into a reachable system. On the Pi the CTS runs against Mesa
-Rusticl on the V3D GPU driver.
-
-### Why spread-plus and not upstream spread
-
-Upstream `spread` has no Testflinger backend. Use
-[spread-plus](https://github.com/canonical/spread-plus), which is fully
-compatible with the `spread.yaml` format and adds the `testflinger` backend.
-The composite action installs a **pinned release** (currently `2026.09.22`) so
-runs are reproducible. You can also install it locally:
-
-```
-go install github.com/canonical/spread-plus/cmd/spread@latest
-```
-
-### SSH authentication (reserve-key)
-
-The spread entry for each hardware system in `spread.yaml` looks like:
-
-```yaml
-- rpi5-core24:
-    queue: rpi5b
-    image: https://cdimage.ubuntu.com/.../ubuntu-24.04.4-preinstalled-server-arm64+raspi.img.xz
-    username: ubuntu
-    reserve-key: gh:replace-with-your-github-user
-    ssh-rsa-key: '$(HOST: echo "$SPREAD_SSH_KEY")'
-```
-
-- `reserve-key: gh:<your-github-username>` tells Testflinger to import the
-  public SSH keys of that GitHub account into the device. spread-plus does
-  **not** expand environment references in this field, so CI substitutes the
-  value (from the `SPREAD_RESERVE_KEY` variable) into `spread.yaml` with `sed`
-  before running.
-- `ssh-rsa-key` is the **private** key whose public half is on that GitHub
-  account (see `https://github.com/<your-github-username>.keys`). spread
-  expands `$(HOST: echo "$SPREAD_SSH_KEY")` on the runner, so the key is read
-  from the `SPREAD_SSH_KEY` secret.
+`.github/actions/spread-arm-test/`.
 
 ## GitHub secrets and variables
 
 | Name | Type | Required for | Description |
 |------|------|--------------|-------------|
 | `SNAPCRAFT_STORE_CREDENTIALS` | secret | `build` and `publish-arm64-*` jobs | Snap Store credentials used to publish the built snaps to the store on pushes to the default branch (amd64 from the `build` job, arm64 from the gated `publish-arm64-*` jobs). Not used by the validation jobs. |
-| `TESTFLINGER_CLIENT_ID` | secret | optional hardware runs | OAuth2 client ID that can submit jobs to the `rpi5b` queue. |
-| `TESTFLINGER_SECRET_KEY` | secret | optional hardware runs | OAuth2 client secret paired with `TESTFLINGER_CLIENT_ID`. |
-| `SPREAD_SSH_KEY` | secret | optional hardware runs | Private SSH key used by spread to connect to the board. Its public half must be on the GitHub account named by `SPREAD_RESERVE_KEY`. Store it **as a single-line value** (e.g. the base64/one-line form of the PEM). |
-| `SPREAD_RESERVE_KEY` | variable | optional hardware runs | The reserve key account, e.g. `gh:your-github-username`. Public identifier (only used to look up the account's public keys), so it is stored as a variable and injected into `spread.yaml` at run time. |
 
 The simulated-platform validation jobs require **no secrets at all**.
 
@@ -169,18 +121,7 @@ image-garden.spread garden:tests/             # or: garden:ubuntu-cloud-24.04.ar
 On an amd64 host the aarch64 guest runs under TCG emulation — expect slow
 boots and test runs. On an aarch64 host with `/dev/kvm` it is near-native.
 
-- **Locally (real hardware, optional):** install spread-plus, export the
-  Testflinger credentials from the table above, and run:
-
-```
-export TESTFLINGER_CLIENT_ID=... TESTFLINGER_SECRET_KEY=...
-export SPREAD_SSH_KEY="$(cat ~/.ssh/id_ed25519)"
-sed -i "s|gh:replace-with-your-github-user|gh:your-github-username|" spread.yaml
-spread testflinger:tests/   # or: spread testflinger:rpi5-core24:tests/
-```
-
-Use `spread -list` (or `image-garden.spread -list`) to print the job matrix
-without running it.
+Use `image-garden.spread -list` to print the job matrix without running it.
 
 ## Troubleshooting
 

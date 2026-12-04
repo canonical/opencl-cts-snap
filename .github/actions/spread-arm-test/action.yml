@@ -1,21 +1,14 @@
 name: 'Spread ARM validation'
 description: >-
   Downloads the arm64 snap artifact built by the `build` job and runs the
-  OpenCL CTS validation suite for a single system from spread.yaml. Two
-  backends are supported:
-  - `garden`: simulated ARM platform (QEMU aarch64 guest provisioned by the
-    image-garden snap on the runner). Needs no credentials, so it can run on
-    PRs.
-  - `testflinger`: real ARM hardware via the Testflinger service
-    (spread-plus). Requires the Testflinger/SSH credentials to be provided in
-    the caller job's `env`.
+  OpenCL CTS validation suite for a single simulated ARM system from
+  spread.yaml: a QEMU aarch64 Ubuntu guest provisioned on the runner by the
+  image-garden snap (spread `garden` backend). Needs no credentials, so it
+  can run on PRs.
 
 inputs:
-  backend:
-    description: 'Spread backend to use: garden (simulated) or testflinger (hardware)'
-    required: true
   system:
-    description: 'System name from spread.yaml for the chosen backend, e.g. ubuntu-cloud-24.04.arm64 or rpi5-core24'
+    description: 'Garden system name from spread.yaml, e.g. ubuntu-cloud-24.04.arm64'
     required: true
   base:
     description: 'Snap base used to pick the build artifact (core24 or core26)'
@@ -41,11 +34,7 @@ runs:
         fi
         mv "$snap_file" opencl-cts.snap
 
-    # ---------------------------------------------------------------
-    # garden: simulated ARM platform (QEMU guest via image-garden)
-    # ---------------------------------------------------------------
-    - name: Install image-garden (garden backend)
-      if: inputs.backend == 'garden'
+    - name: Install image-garden
       shell: bash
       run: |
         set -euo pipefail
@@ -58,53 +47,8 @@ runs:
         sudo chmod 666 /dev/kvm 2>/dev/null || true
 
     - name: Run OpenCL CTS validation on the simulated ARM system
-      if: inputs.backend == 'garden'
       shell: bash
       run: |
         set -euo pipefail
         # `pipefail` ensures a non-zero spread status is propagated.
         image-garden.spread garden:${{ inputs.system }}:tests/ | tee spread.log
-
-    # ---------------------------------------------------------------
-    # testflinger: real ARM hardware via Testflinger
-    # ---------------------------------------------------------------
-    - name: Install spread-plus (testflinger backend)
-      if: inputs.backend == 'testflinger'
-      shell: bash
-      run: |
-        set -euo pipefail
-        # Pinned release; the tarball contains a single `spread-plus` binary.
-        curl -fsSL -o /tmp/spread-plus.tar.gz \
-          https://github.com/canonical/spread-plus/releases/download/2026.09.22/spread-plus-amd64.tar.gz
-        tar -xzf /tmp/spread-plus.tar.gz -C /usr/local/bin spread-plus
-        chmod +x /usr/local/bin/spread-plus
-        spread-plus --version
-
-    - name: Run OpenCL CTS validation on the target board
-      if: inputs.backend == 'testflinger'
-      shell: bash
-      run: |
-        set -euo pipefail
-        : "${TESTFLINGER_CLIENT_ID:?TESTFLINGER_CLIENT_ID secret is required}"
-        : "${TESTFLINGER_SECRET_KEY:?TESTFLINGER_SECRET_KEY secret is required}"
-        : "${SPREAD_RESERVE_KEY:?SPREAD_RESERVE_KEY variable is required (gh:<github-user>)}"
-        : "${SPREAD_SSH_KEY:?SPREAD_SSH_KEY secret is required}"
-        # spread-plus does not expand `$(HOST: ...)` in the `reserve-key`
-        # field, so inject the imported-keys account from the variable.
-        sed -i "s|^\( *reserve-key: \).*|\1${SPREAD_RESERVE_KEY}|" spread.yaml
-        # `pipefail` ensures a non-zero spread status is propagated.
-        spread-plus testflinger:${{ inputs.system }}:tests/ | tee spread.log
-
-    - name: Clean up leftover spread jobs
-      if: always() && inputs.backend == 'testflinger'
-      shell: bash
-      run: |
-        set -euo pipefail
-        # spread releases the Testflinger job when the task finishes, so no
-        # reuse files are normally produced. If an interrupted run left reuse
-        # state behind, discard it; any lingering allocation is also cancelled
-        # by the halt-timeout set in spread.yaml.
-        shopt -s nullglob
-        for r in .spread-reuse.*.yaml; do
-          spread-plus -discard -reuse-pid="$(echo "$r" | grep -o -E '[0-9]+')"
-        done

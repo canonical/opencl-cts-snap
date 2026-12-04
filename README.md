@@ -72,6 +72,5 @@ On every PR and push, GitHub Actions builds the arm64 snap and validates it on
 the image-garden snap and driven by spread (no credentials or physical devices
 needed). The arm64 snaps are only published to the Snap Store if their
 validation passed (each snap base is gated on its own validation job); amd64
-snaps are published from the build without gating. The same suite can
-optionally also run on real hardware (a Raspberry Pi 5 via Testflinger). See
+snaps are published from the build without gating. See
 [`docs/CI.md`](docs/CI.md) for the details and how to run it locally.
