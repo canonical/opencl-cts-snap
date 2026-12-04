@@ -45,10 +45,6 @@ backends:
             SNAP_BASE: core24
             GPU_INTERFACE: gpu-2404
             GPU_PROVIDER: mesa-2404
-            # No GPU inside the VM: Mesa Rusticl runs on llvmpipe (software),
-            # which is slower than real hardware, so keep the smoke subset
-            # small.
-            SMOKE_PREFIXES: api basic buffer
       # Ubuntu 26.04 cloud guest -> core26 snap.
       - ubuntu-cloud-26.04.arm64:
           username: ubuntu
@@ -58,7 +54,6 @@ backends:
             SNAP_BASE: core26
             GPU_INTERFACE: gpu-2604
             GPU_PROVIDER: mesa-2604
-            SMOKE_PREFIXES: api basic buffer
 
 suites:
   tests/board/:
@@ -66,8 +61,7 @@ suites:
     environment:
       # Inside the VMs OpenCL runs through Mesa Rusticl on llvmpipe (pure
       # software), which is not CTS-conformant and can hang, so only a
-      # representative smoke subset of the test suite is executed. Override
-      # per system if needed.
-      SMOKE_PREFIXES: api basic buffer bufimage vector
+      # small, representative smoke subset of the test suite is executed.
+      SMOKE_PREFIXES: api basic buffer
       # Default host driver stack; override per system for a different GPU.
       HOST_OCL_PACKAGES: ocl-icd-libopencl1 mesa-opencl-icd

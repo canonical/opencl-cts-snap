@@ -65,11 +65,15 @@ execute: |
     # it can LD_PRELOAD the host OpenCL ICD loader. A timeout guards against
     # tests that hang on Mesa Rusticl.
     # NOTE: /snap/opencl-cts/current is a symlink and find(1) does not follow
-    # it, so resolve the real snap directory first.
+    # it, so resolve the real snap directory first. The dump parts place the
+    # wrappers at the snap root ($SNAP/test).
     snap_dir="$(readlink -f /snap/opencl-cts/current)"
-    wrapper="$snap_dir/bin/test"
+    wrapper="$snap_dir/test"
     if [ ! -f "$wrapper" ]; then
-        echo "Error: test wrapper not found at $wrapper"
+        wrapper="$snap_dir/bin/test"
+    fi
+    if [ ! -f "$wrapper" ]; then
+        echo "Error: test wrapper not found in $snap_dir"
         exit 1
     fi
 
