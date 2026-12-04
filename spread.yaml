@@ -1,16 +1,24 @@
-# Spread configuration for running OpenCL CTS tests on Testflinger hardware.
+# Spread configuration for running OpenCL CTS tests on ARM platforms.
 #
-# The `testflinger` backend (provided by spread-plus, not upstream spread)
-# submits an allocation/reservation job to a Testflinger queue, waits for the
-# device to be ready, then connects to it over SSH and runs the tasks below.
+# Two backends are available:
 #
-# SSH authentication uses Testflinger's reserve mechanism: the `reserve-key`
-# names a GitHub (gh:) or Launchpad (lp:) account whose public keys are
-# imported into the device, and `ssh-rsa-key` provides the matching private
-# key. The private key is read from the runner's environment (SPREAD_SSH_KEY)
-# and CI substitutes the reserve-key account from SPREAD_RESERVE_KEY, so no
-# credentials live in this file.
-
+# 1. `garden` (default for CI): simulated ARM platforms. QEMU-emulated
+#    aarch64 Ubuntu guests are provisioned on the runner by the image-garden
+#    snap and driven by spread's `adhoc` backend (see spread/scripts/). The
+#    same task suite runs here as on hardware, without needing any
+#    credentials or physical devices, so it also runs on PRs.
+#
+# 2. `testflinger`: real ARM hardware (a Raspberry Pi 5) via the Testflinger
+#    service. Submitting a job allocates/reserves the device, spread then
+#    connects over SSH and runs the tasks below. SSH authentication uses
+#    Testflinger's reserve mechanism: the `reserve-key` names a GitHub (gh:)
+#    or Launchpad (lp:) account whose public keys are imported into the
+#    device, and `ssh-rsa-key` provides the matching private key. The private
+#    key is read from the runner's environment (SPREAD_SSH_KEY) and CI
+#    substitutes the reserve-key account from SPREAD_RESERVE_KEY, so no
+#    credentials live in this file. This backend is optional: run it locally
+#    (spread-plus testflinger:rpi5-core24:tests/) when you have the
+#    credentials and want validation on real hardware.
 project: opencl-cts-snap
 
 path: /tmp/opencl-cts-snap
@@ -22,6 +30,45 @@ exclude:
   - '*.temp'
 
 backends:
+  # ------------------------------------------------------------------
+  # Simulated ARM platforms: QEMU aarch64 guests provisioned by
+  # image-garden (https://snapcraft.io/image-garden). The scripts under
+  # spread/scripts/ adapt the adhoc backend from canonical/docker-snap.
+  # ------------------------------------------------------------------
+  garden:
+    type: adhoc
+    # Cold provisioning (image download + cloud-init boot) can take a while,
+    # especially without /dev/kvm. Bounded well below this by the allocate
+    # watchdog; this only caps a genuinely slow but progressing run.
+    kill-timeout: 45m
+    allocate: source spread/scripts/allocate.sh
+    discard: source spread/scripts/discard.sh
+    systems:
+      # Ubuntu 24.04 cloud guest -> core24 snap. On an aarch64 runner the
+      # guest runs KVM-accelerated; elsewhere it falls back to TCG emulation.
+      - ubuntu-cloud-24.04.arm64:
+          username: ubuntu
+          password: ubuntu
+          workers: 1
+          environment:
+            SNAP_BASE: core24
+            GPU_INTERFACE: gpu-2404
+            GPU_PROVIDER: mesa-2404
+            # No GPU inside the VM: Mesa Rusticl runs on llvmpipe (software),
+            # which is slower than real hardware, so keep the smoke subset
+            # small.
+            SMOKE_PREFIXES: api basic buffer
+      # Ubuntu 26.04 cloud guest -> core26 snap.
+      - ubuntu-cloud-26.04.arm64:
+          username: ubuntu
+          password: ubuntu
+          workers: 1
+          environment:
+            SNAP_BASE: core26
+            GPU_INTERFACE: gpu-2604
+            GPU_PROVIDER: mesa-2604
+            SMOKE_PREFIXES: api basic buffer
+
   testflinger:
     # How long to wait for the device to be allocated before giving up.
     # Generous enough to cover a busy queue.
@@ -41,7 +88,7 @@ backends:
           # Account whose public SSH keys are imported into the device
           # (gh:<github-user> or lp:<launchpad-user>). spread-plus does not
           # expand `$(HOST: ...)` for this field, so CI substitutes the value
-          # at run time (see snap-ci.yml).
+          # at run time when this backend is driven from a workflow.
           reserve-key: gh:replace-with-your-github-user
           ssh-rsa-key: '$(HOST: echo "$SPREAD_SSH_KEY")'
           workers: 1
@@ -64,9 +111,9 @@ backends:
 
 suites:
   tests/board/:
-    summary: OpenCL CTS on ARM boards (Raspberry Pi 5)
+    summary: OpenCL CTS on ARM (simulated QEMU guests, Raspberry Pi 5)
     environment:
-      # On these boards the GPU is exposed through Mesa Rusticl, which is not
+      # On these systems OpenCL runs through Mesa Rusticl, which is not
       # CTS-conformant and can hang, so only a representative smoke subset
       # of the test suite is executed. Override per system if needed.
       SMOKE_PREFIXES: api basic buffer bufimage vector

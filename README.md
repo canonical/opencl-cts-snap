@@ -65,12 +65,13 @@ Then run your chosen test from the previous list like this:
 opencl-cts.test basic/test_basic
 ```
 
-## CI on real hardware
+## CI on ARM
 
-On pushes to `main`/`develop` (and dedicated `*testflinger` branches), GitHub
-Actions builds the arm64 snap and validates it on real ARM hardware through
-Testflinger and spread: a Raspberry Pi 5. The arm64 snaps are only published to
-the Snap Store if their validation on the Pi passed (each snap base is gated on
-its own validation job); amd64 snaps are published from the build without
-hardware gating. See [`docs/CI.md`](docs/CI.md) for the setup, the repository
-secrets and variables it requires, and how to run it locally.
+On every PR and push, GitHub Actions builds the arm64 snap and validates it on
+**simulated ARM platforms**: QEMU-emulated aarch64 Ubuntu guests provisioned by
+the image-garden snap and driven by spread (no credentials or physical devices
+needed). The arm64 snaps are only published to the Snap Store if their
+validation passed (each snap base is gated on its own validation job); amd64
+snaps are published from the build without gating. The same suite can
+optionally also run on real hardware (a Raspberry Pi 5 via Testflinger). See
+[`docs/CI.md`](docs/CI.md) for the details and how to run it locally.

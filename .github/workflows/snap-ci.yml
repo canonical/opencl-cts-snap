@@ -67,76 +67,69 @@ jobs:
           release: ${{ matrix.release }}
 
   # ---------------------------------------------------------------------------
-  # arm64 validation on real hardware (Testflinger via spread-plus)
+  # arm64 validation on simulated platforms (QEMU aarch64 guests)
   #
   # Each job downloads the arm64 snap built above and runs the OpenCL CTS
-  # smoke suite on the matching board. The arm64 snaps are only published to
-  # the Snap Store if the validation of the corresponding base succeeded on
-  # the Raspberry Pi 5 (see the publish-arm64-* jobs).
+  # smoke suite inside an emulated aarch64 Ubuntu guest provisioned on the
+  # runner by the image-garden snap (spread `garden` backend). This needs no
+  # credentials or physical hardware, so it runs on PRs too. The arm64 snaps
+  # are only published to the Snap Store if the validation of the
+  # corresponding base succeeded (see the publish-arm64-* jobs).
   #
-  # Only run on push to specific branches, not on PRs: the jobs consume
-  # shared Testflinger hardware and need repository secrets that fork PRs
-  # do not get.
+  # The jobs run on a native ARM runner so the guest is KVM-accelerated
+  # (near-native); without /dev/kvm the guest falls back to TCG emulation,
+  # which also works but is much slower. For validation on real ARM hardware
+  # (Raspberry Pi 5 via Testflinger) see spread.yaml and docs/CI.md.
   # ---------------------------------------------------------------------------
 
-  test-rpi5-core24:
-    name: Validate core24 arm64 snap on Raspberry Pi 5 (spread)
+  test-sim-arm64-core24:
+    name: Validate core24 arm64 snap on simulated ARM (QEMU)
     needs: build
-    if: github.event_name == 'push' && (github.ref_name == 'main' || github.ref_name == 'develop' || contains(github.ref_name, 'testflinger'))
-    runs-on: ubuntu-24.04
-    timeout-minutes: 300
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
     permissions:
       contents: read
       actions: read
-    env:
-      TESTFLINGER_CLIENT_ID: ${{ secrets.TESTFLINGER_CLIENT_ID }}
-      TESTFLINGER_SECRET_KEY: ${{ secrets.TESTFLINGER_SECRET_KEY }}
-      SPREAD_RESERVE_KEY: ${{ vars.SPREAD_RESERVE_KEY }}
-      SPREAD_SSH_KEY: ${{ secrets.SPREAD_SSH_KEY }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Validate snap on Raspberry Pi 5 (core24)
+      - name: Validate snap on simulated ARM (core24)
         uses: ./.github/actions/spread-arm-test
         with:
-          system: rpi5-core24
+          backend: garden
+          system: ubuntu-cloud-24.04.arm64
           base: core24
 
-  test-rpi5-core26:
-    name: Validate core26 arm64 snap on Raspberry Pi 5 (spread)
+  test-sim-arm64-core26:
+    name: Validate core26 arm64 snap on simulated ARM (QEMU)
     needs: build
-    if: github.event_name == 'push' && (github.ref_name == 'main' || github.ref_name == 'develop' || contains(github.ref_name, 'testflinger'))
-    runs-on: ubuntu-24.04
-    timeout-minutes: 300
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
     permissions:
       contents: read
       actions: read
-    env:
-      TESTFLINGER_CLIENT_ID: ${{ secrets.TESTFLINGER_CLIENT_ID }}
-      TESTFLINGER_SECRET_KEY: ${{ secrets.TESTFLINGER_SECRET_KEY }}
-      SPREAD_RESERVE_KEY: ${{ vars.SPREAD_RESERVE_KEY }}
-      SPREAD_SSH_KEY: ${{ secrets.SPREAD_SSH_KEY }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Validate snap on Raspberry Pi 5 (core26)
+      - name: Validate snap on simulated ARM (core26)
         uses: ./.github/actions/spread-arm-test
         with:
-          system: rpi5-core26
+          backend: garden
+          system: ubuntu-cloud-26.04.arm64
           base: core26
 
   # ---------------------------------------------------------------------------
   # arm64 publishing, gated on the arm validation above
   #
-  # Each base is gated on its own Raspberry Pi 5 validation job, so a failure
+  # Each base is gated on its own simulated-arm64 validation job, so a failure
   # of one base only holds back that base's arm64 release.
   # ---------------------------------------------------------------------------
 
   publish-arm64-core24:
-    name: Publish core24 arm64 snap (gated on RPi5 validation)
-    needs: [build, test-rpi5-core24]
+    name: Publish core24 arm64 snap (gated on arm64 validation)
+    needs: [build, test-sim-arm64-core24]
     if: github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-24.04
     permissions:
@@ -169,8 +162,8 @@ jobs:
           release: edge
 
   publish-arm64-core26:
-    name: Publish core26 arm64 snap (gated on RPi5 validation)
-    needs: [build, test-rpi5-core26]
+    name: Publish core26 arm64 snap (gated on arm64 validation)
+    needs: [build, test-sim-arm64-core26]
     if: github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-24.04
     permissions:
